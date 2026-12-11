@@ -52,6 +52,7 @@
   <footer>
     <button id="run">Lancer la comparaison</button>
     <button id="runFast" class="ghost">Complet (30 s)</button>
+    <button id="runLang" class="ghost">Comparer JS / Rust / C</button>
     <button id="csv" class="ghost" disabled>Exporter CSV</button>
     <span id="hint" style="color:var(--muted);font-size:12.5px"></span>
   </footer>
@@ -286,6 +287,89 @@
     a.download='benchmark-graphique.csv';a.click();
   };
   document.getElementById('closeReport').onclick=function(){document.getElementById('report').classList.remove('show');};
+
+  /* ---------- comparatif de langages : JS, Rust/WASM, C/WASM ---------- */
+  var NP=26000, langCtx=c2d, langMods={};
+  var jsBuf=new Float32Array(NP*4), langBufs={};
+
+  function fillBuf(arr){
+    for(var i=0;i<NP;i++){
+      arr[i*4]=Math.random();arr[i*4+1]=Math.random();
+      arr[i*4+2]=(Math.random()*0.6+0.2)*0.01;arr[i*4+3]=(Math.random()*0.8+0.2)*0.01;
+    }
+  }
+  function stepJS(arr,dt){
+    for(var i=0;i<NP;i++){
+      var b=i*4;
+      var x=arr[b]+arr[b+2]*dt, y=arr[b+1]+arr[b+3]*dt;
+      if(x<0)x+=1;else if(x>1)x-=1;
+      if(y>1){y-=1;arr[b+2]=arr[b+2]*1.0001;}
+      if(arr[b+2]>0.9)arr[b+2]=-arr[b+2]*0.5;
+      arr[b]=x;arr[b+1]=y;
+    }
+  }
+  function drawLang(arr,w,h){
+    langCtx.fillStyle='rgba(2,4,10,0.25)';langCtx.fillRect(0,0,w,h);
+    langCtx.fillStyle='#7ef7d8';
+    for(var i=0;i<NP;i++){
+      langCtx.fillRect(arr[i*4]*w,arr[i*4+1]*h,2,2);
+    }
+  }
+  function loadWasm(url){
+    return fetch(url).then(function(r){
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return r.arrayBuffer();
+    }).then(function(b){
+      return WebAssembly.instantiate(b,{});
+    }).then(function(res){
+      var ex=res.instance.exports;
+      if(!ex.step)throw new Error('step absent');
+      var bytes=NP*4*4;
+      var need=1024+bytes;
+      if(ex.memory.buffer.byteLength<need){ex.memory.grow(Math.ceil((need-ex.memory.buffer.byteLength)/65536));}
+      var arr=new Float32Array(ex.memory.buffer,1024,NP*4);
+      fillBuf(arr);
+      return {ex:ex,arr:arr,ptr:1024};
+    });
+  }
+  async function runLangs(){
+    var dur=8;
+    document.getElementById('run').disabled=true;
+    document.getElementById('runFast').disabled=true;
+    document.getElementById('runLang').disabled=true;
+    statusEl.textContent='Comparatif de langages — chargement des modules…';
+    results=[];
+
+    fillBuf(jsBuf);
+    var r0=await measure('JavaScript · 26 000 particules',dur,{canvas:c2d},function(w,h,t){stepJS(jsBuf,1/60);drawLang(jsBuf,w,h);});
+    results.push(r0);
+
+    var mods=[['Rust → WebAssembly · 26 000 particules','bench_rust.wasm'],
+              ['C → WebAssembly · 26 000 particules','bench_c.wasm']];
+    for(var i=0;i<mods.length;i++){
+      var name=mods[i][0], file=mods[i][1];
+      var mod=null;
+      try{mod=await loadWasm(file);}catch(e){
+        results.push({name:name,fps:0,worst:0,frames:0,skipped:true});
+        continue;
+      }
+      var cap=mod;
+      var r=await measure(name,dur,{canvas:c2d},function(w,h,t){
+        cap.ex.step(cap.ptr,NP,1/60);
+        drawLang(cap.arr,w,h);
+      });
+      results.push(r);
+    }
+
+    document.getElementById('run').disabled=false;
+    document.getElementById('runFast').disabled=false;
+    document.getElementById('runLang').disabled=false;
+    document.getElementById('csv').disabled=false;
+    statusEl.textContent='Terminé — '+results.length+' moteurs mesurés';
+    showReport();
+  }
+
+  document.getElementById('runLang').onclick=function(){runLangs();};
 
   addEventListener('resize',function(){
     var c=[c2d,cgl,c3d].filter(function(x){return x.classList.contains('on');})[0];
