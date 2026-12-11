@@ -289,7 +289,7 @@
   document.getElementById('closeReport').onclick=function(){document.getElementById('report').classList.remove('show');};
 
   /* ---------- comparatif de langages : JS, Rust/WASM, C/WASM ---------- */
-  var NP=26000, langCtx=c2d, langMods={};
+  var NP=26000, langCtx=ctx2, langMods={};
   var jsBuf=new Float32Array(NP*4), langBufs={};
 
   function fillBuf(arr){
