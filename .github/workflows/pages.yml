@@ -1,0 +1,43 @@
+name: build-and-deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Compiler Rust en WebAssembly
+        working-directory: rust
+        run: cargo build --release --target wasm32-unknown-unknown
+      - name: Installer clang et lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Compiler C en WebAssembly
+        run: clang --target=wasm32 -O3 -nostdlib -Wl,--no-entry -Wl,--export-all -o bench_c.wasm c/bench.c
+      - name: Préparer le site
+        run: |
+          mkdir -p site
+          cp index.html site/index.html
+          cp rust/target/wasm32-unknown-unknown/release/bench.wasm site/bench_rust.wasm
+          cp bench_c.wasm site/bench_c.wasm
+          ls -la site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm
+          path: site
