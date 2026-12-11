@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banc d'essai — performances graphiques</title>
+<style>
+  :root{--bg:#05070e;--txt:#eef3ff;--muted:#95a3c4;--accent:#28f0c8;--gold:#ffd166;--red:#ff3d81}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+  #wrap{position:fixed;inset:0;display:flex;flex-direction:column}
+  header{padding:14px 18px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.08)}
+  h1{margin:0;font:600 17px/1.2 system-ui;letter-spacing:.02em}
+  header span{color:var(--muted);font-size:12.5px}
+  #stage{position:relative;flex:1;min-height:0;background:#02040a}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:none}
+  canvas.on{display:block}
+  #hud{position:absolute;left:16px;top:16px;font:600 13px/1.5 ui-monospace,monospace;color:var(--accent);text-shadow:0 0 12px rgba(40,240,200,.5);pointer-events:none}
+  #hud b{color:#fff;font-size:26px;letter-spacing:.02em}
+  #bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(255,255,255,.08)}
+  #bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--gold))}
+  footer{padding:12px 18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;border-top:1px solid rgba(255,255,255,.08);background:rgba(8,12,22,.9)}
+  button{border:1px solid rgba(40,240,200,.45);background:rgba(40,240,200,.1);color:#dffff8;padding:10px 16px;border-radius:99px;font:600 13px system-ui;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#e6ecff}
+  #report{position:fixed;inset:0;background:rgba(4,6,12,.94);display:none;overflow:auto;padding:28px 20px;z-index:9}
+  #report.show{display:block}
+  #report h2{margin:0 0 4px;font:600 20px system-ui}
+  #report p.sub{margin:0 0 18px;color:var(--muted);font-size:13px}
+  table{border-collapse:collapse;width:100%;max-width:760px;font-size:13.5px}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.1)}
+  th{color:var(--muted);font-weight:500;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase}
+  td.fps{font:600 16px ui-monospace,monospace;color:var(--gold)}
+  .best{color:var(--accent)}
+  .note{max-width:760px;color:var(--muted);font-size:12.5px;margin-top:16px}
+  #closeReport{margin-top:20px}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>Banc d'essai graphique</h1>
+    <span id="status">Prêt — trois moteurs, même scène, 8 secondes chacun</span>
+  </header>
+  <div id="stage">
+    <canvas id="c2d"></canvas>
+    <canvas id="cgl"></canvas>
+    <canvas id="c3d"></canvas>
+    <div id="hud"><span id="hudName">—</span> · <b id="hudFps">0</b> fps</div>
+    <div id="bar"><i id="barFill"></i></div>
+  </div>
+  <footer>
+    <button id="run">Lancer la comparaison</button>
+    <button id="runFast" class="ghost">Complet (30 s)</button>
+    <button id="csv" class="ghost" disabled>Exporter CSV</button>
+    <span id="hint" style="color:var(--muted);font-size:12.5px"></span>
+  </footer>
+</div>
+
+<div id="report">
+  <h2>Résultats</h2>
+  <p class="sub" id="reportSub"></p>
+  <table id="tab"><thead><tr><th>Moteur</th><th>Images par seconde</th><th>Pire 1 %</th><th>Score relatif</th></tr></thead><tbody></tbody></table>
+  <p class="note" id="note"></p>
+  <button id="closeReport" class="ghost">Fermer</button>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var DPR=Math.min(window.devicePixelRatio||1,2);
+  var c2d=document.getElementById('c2d'), cgl=document.getElementById('cgl'), c3d=document.getElementById('c3d');
+  var hudName=document.getElementById('hudName'), hudFps=document.getElementById('hudFps');
+  var barFill=document.getElementById('barFill'), statusEl=document.getElementById('status');
+  var results=[];
+
+  function sizeCanvas(c){
+    var r=c.getBoundingClientRect();
+    var w=Math.max(2,Math.round(r.width*DPR)), h=Math.max(2,Math.round(r.height*DPR));
+    if(c.width!==w||c.height!==h){c.width=w;c.height=h;}
+    return {w:w,h:h};
+  }
+  function show(c){
+    [c2d,cgl,c3d].forEach(function(x){x.classList.toggle('on',x===c);});
+    sizeCanvas(c);
+  }
+
+  /* ---------- 1. Canvas 2D ---------- */
+  var p2=[], ctx2=c2d.getContext('2d',{alpha:false});
+  function init2d(w,h){
+    p2=[];var n=6000;
+    for(var i=0;i<n;i++){
+      p2.push({x:Math.random()*w,y:Math.random()*h,vx:(Math.random()-.5)*1.6,vz:Math.random()*2+0.4,r:1+Math.random()*2.6,hue:180+Math.random()*60});
+    }
+  }
+  function frame2d(w,h){
+    ctx2.fillStyle='rgba(2,4,10,0.22)';ctx2.fillRect(0,0,w,h);
+    ctx2.globalCompositeOperation='lighter';
+    for(var i=0;i<p2.length;i++){
+      var p=p2[i];
+      p.x+=p.vx; if(p.x<0)p.x+=w; if(p.x>w)p.x-=w;
+      p.y+=p.vz; if(p.y>h){p.y=0;p.x=Math.random()*w;}
+      ctx2.fillStyle='hsla('+p.hue+',90%,62%,0.55)';
+      ctx2.beginPath();ctx2.arc(p.x,p.y,p.r*DPR,0,6.2832);ctx2.fill();
+    }
+    ctx2.globalCompositeOperation='source-over';
+  }
+
+  /* ---------- 2. WebGL2 brut, instances ---------- */
+  var gl=cgl.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
+  var glProg=null,glVAO=null,glCount=40000,glStart=0;
+  function initGL(w,h){
+    if(!gl)return false;
+    var vs='#version 300 es\n'+
+      'in vec2 aPos;\nin vec3 aOff;\nin vec2 aSize;\nuniform float uT;\nuniform vec2 uRes;\nout vec3 vCol;\n'+
+      'void main(){\n'+
+      '  float s=sin(aOff.z+uT*0.8), c=cos(aOff.z+uT*0.8);\n'+
+      '  vec2 p=vec2(aPos.x*c-aPos.y*s,aPos.x*s+aPos.y*c)*aSize;\n'+
+      '  vec2 o=vec2(mod(aOff.x+uT*(0.02+aOff.z*0.01),1.0),mod(aOff.y+uT*(0.05+aSize.x*0.4),1.0));\n'+
+      '  vec2 clip=(o*2.0-1.0)+p*2.0/uRes*vec2(uRes.x/uRes.y,1.0);\n'+
+      '  gl_Position=vec4(clip,0.0,1.0);\n'+
+      '  vCol=vec3(0.2+aSize.x*0.6,0.85,0.75);\n'+
+      '}';
+    var fs='#version 300 es\nprecision mediump float;\nin vec3 vCol;\nout vec4 o;\nvoid main(){o=vec4(vCol,0.85);}';
+    function sh(t,src){var s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+    glProg=gl.createProgram();
+    gl.attachShader(glProg,sh(gl.VERTEX_SHADER,vs));
+    gl.attachShader(glProg,sh(gl.FRAGMENT_SHADER,fs));
+    gl.linkProgram(glProg);
+    if(!gl.getProgramParameter(glProg,gl.LINK_STATUS))return false;
+
+    var quad=new Float32Array([-0.5,-0.5, 0.5,-0.5, -0.5,0.5, 0.5,0.5]);
+    var offs=new Float32Array(glCount*3), sizes=new Float32Array(glCount*2);
+    for(var i=0;i<glCount;i++){
+      offs[i*3]=Math.random();offs[i*3+1]=Math.random();offs[i*3+2]=Math.random()*6.28;
+      sizes[i*2]=1.5+Math.random()*3.5;sizes[i*2+1]=0.6+Math.random()*0.9;
+    }
+    glVAO=gl.createVertexArray();gl.bindVertexArray(glVAO);
+    function buf(data,loc,size){
+      var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0);
+      gl.vertexAttribDivisor(loc,1);
+    }
+    var aPos=gl.getAttribLocation(glProg,'aPos');
+    var b0=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b0);gl.bufferData(gl.ARRAY_BUFFER,quad,gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(aPos);gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
+    buf(offs,gl.getAttribLocation(glProg,'aOff'),3);
+    buf(sizes,gl.getAttribLocation(glProg,'aSize'),2);
+    gl.bindVertexArray(null);
+    gl.useProgram(glProg);
+    gl.uniform2f(gl.getUniformLocation(glProg,'uRes'),w,h);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
+    return true;
+  }
+  function frameGL(w,h,t){
+    gl.viewport(0,0,w,h);
+    gl.clearColor(0.008,0.016,0.04,1);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(glProg);gl.bindVertexArray(glVAO);
+    gl.uniform1f(gl.getUniformLocation(glProg,'uT'),t);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,glCount);
+    gl.bindVertexArray(null);
+  }
+
+  /* ---------- 3. Three.js, instances ---------- */
+  var T=null, threeReady=false, threeScene=null,threeCam=null,threeRen=null,threeMesh=null;
+  function initThree(){
+    return new Promise(function(res){
+      if(threeReady)return res(true);
+      import('https://unpkg.com/three@0.160.0/build/three.module.js').then(function(m){
+        T=m;
+        threeRen=new m.WebGLRenderer({canvas:c3d,antialias:false,alpha:false,powerPreference:'high-performance'});
+        threeRen.setPixelRatio(DPR);
+        threeScene=new m.Scene();
+        threeCam=new m.PerspectiveCamera(60,1,0.1,200);
+        threeCam.position.set(0,0,42);
+        var geo=new m.BoxGeometry(0.5,0.5,0.5);
+        var mat=new m.MeshStandardMaterial({color:0x28f0c0,roughness:.35,metalness:.4,emissive:0x0a5548});
+        var n=20000;
+        threeMesh=new m.InstancedMesh(geo,mat,n);
+        var d=new m.Object3D();
+        for(var i=0;i<n;i++){
+          d.position.set((Math.random()-.5)*46,(Math.random()-.5)*26,(Math.random()-.5)*40);
+          d.rotation.set(Math.random()*6,Math.random()*6,Math.random()*6);
+          d.scale.setScalar(0.6+Math.random()*1.4);
+          d.updateMatrix();threeMesh.setMatrixAt(i,d.matrix);
+        }
+        threeMesh.instanceMatrix.needsUpdate=true;
+        threeScene.add(threeMesh);
+        threeScene.add(new m.AmbientLight(0x8fb6ff,0.9));
+        var l=new m.DirectionalLight(0xffffff,2.2);l.position.set(6,10,8);threeScene.add(l);
+        threeReady=true;res(true);
+      }).catch(function(){res(false);});
+    });
+  }
+  function frameThree(w,h,t){
+    threeRen.setSize(w,h,false);
+    threeCam.aspect=w/h;threeCam.updateProjectionMatrix();
+    threeCam.position.x=Math.sin(t*0.2)*10;threeCam.position.y=Math.cos(t*0.16)*6;
+    threeCam.lookAt(0,0,0);
+    threeMesh.rotation.y=t*0.12;threeMesh.rotation.x=t*0.05;
+    threeRen.render(threeScene,threeCam);
+  }
+
+  /* ---------- boucle de mesure ---------- */
+  function measure(name,duration,setup,frame){
+    return new Promise(function(done){
+      show(setup.canvas);
+      var w=setup.canvas.width,h=setup.canvas.height;
+      if(setup.init)setup.init(w,h);
+      hudName.textContent=name;hudFps.textContent='0';barFill.style.width='0%';
+      var frames=0,times=[],last0=performance.now(),start=last0;
+      function tick(now){
+        var dt=now-last0;last0=now;
+        if(dt>0&&dt<500)times.push(dt);
+        var t=(now-start)/1000;
+        frame(w,h,t);
+        frames++;
+        hudFps.textContent=String(Math.round(1000/(times.length?times[times.length-1]:16.7)));
+        barFill.style.width=Math.min(100,((now-start)/duration)*100)+'%';
+        if(now-start<duration){requestAnimationFrame(tick);}
+        else{
+          var fps=frames/((now-start)/1000);
+          times.sort(function(a,b){return a-b;});
+          var worst=times.length?1000/times[Math.floor(times.length*0.99)]:0;
+          done({name:name,fps:fps,worst:worst,frames:frames});
+        }
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+
+  async function runAll(long){
+    var dur=long?30:8;
+    document.getElementById('run').disabled=true;
+    document.getElementById('runFast').disabled=true;
+    results=[];
+    statusEl.textContent='Mesure en cours…';
+
+    var r1=await measure('Canvas 2D · 6 000 particules',dur,{canvas:c2d,init:init2d},frame2d);
+    results.push(r1);
+
+    var ok=await new Promise(function(res){show(cgl);var r=sizeCanvas(cgl);res(initGL(r.w,r.h));});
+    if(ok){
+      var r2=await measure('WebGL2 brut · 40 000 instances',dur,{canvas:cgl},frameGL);
+      results.push(r2);
+    }else{
+      results.push({name:'WebGL2 brut',fps:0,worst:0,frames:0,skipped:true});
+    }
+
+    var hasThree=await initThree();
+    if(hasThree){
+      var r3=await measure('Three.js · 20 000 cubes instanciés',dur,{canvas:c3d},frameThree);
+      results.push(r3);
+    }else{
+      results.push({name:'Three.js',fps:0,worst:0,frames:0,skipped:true});
+    }
+
+    document.getElementById('run').disabled=false;
+    document.getElementById('runFast').disabled=false;
+    document.getElementById('csv').disabled=false;
+    statusEl.textContent='Terminé — '+results.length+' moteurs mesurés';
+    showReport();
+  }
+
+  function showReport(){
+    var best=Math.max.apply(null,results.map(function(r){return r.fps||0;}));
+    var tb=document.querySelector('#tab tbody');
+    tb.innerHTML=results.map(function(r){
+      if(r.skipped)return '<tr><td>'+r.name+'</td><td colspan="3" style="color:#95a3c4">indisponible sur cet appareil</td></tr>';
+      var score=best?Math.round(r.fps/best*100):0;
+      return '<tr><td>'+r.name+'</td><td class="fps'+(r.fps===best?' best':'')+'">'+r.fps.toFixed(1)+'</td>'+
+             '<td>'+r.worst.toFixed(1)+'</td><td>'+score+' %</td></tr>';
+    }).join('');
+    document.getElementById('reportSub').textContent='Même scène, même durée, même machine — '+new Date().toLocaleString('fr-CH');
+    document.getElementById('note').textContent='Le score relatif compare chaque moteur au meilleur de la session. Le « pire 1 % » indique les saccades : plus il est proche de la moyenne, plus la fluidité est régulière.';
+    document.getElementById('report').classList.add('show');
+  }
+
+  document.getElementById('run').onclick=function(){runAll(false);};
+  document.getElementById('runFast').onclick=function(){runAll(true);};
+  document.getElementById('csv').onclick=function(){
+    var rows=[['moteur','fps','pire_1pct','images']].concat(results.map(function(r){return [r.name,r.fps.toFixed(2),r.worst.toFixed(2),r.frames];}));
+    var csv=rows.map(function(r){return r.join(';');}).join('\n');
+    var a=document.createElement('a');
+    a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
+    a.download='benchmark-graphique.csv';a.click();
+  };
+  document.getElementById('closeReport').onclick=function(){document.getElementById('report').classList.remove('show');};
+
+  addEventListener('resize',function(){
+    var c=[c2d,cgl,c3d].filter(function(x){return x.classList.contains('on');})[0];
+    if(c)sizeCanvas(c);
+  });
+})();
+</script>
+</body>
+</html>
